@@ -20,6 +20,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.animation.DecelerateInterpolator;
@@ -29,6 +30,7 @@ import android.widget.PopupWindow;
 import com.android.mirror.assisttouch.R;
 import com.android.mirror.assisttouch.utils.SystemsUtils;
 
+import java.lang.reflect.Method;
 import java.util.Timer;
 import java.util.TimerTask;
 
@@ -74,6 +76,30 @@ public class AssistiveTouchService extends AccessibilityService {
 
     }
 
+    /**
+     * Full eInk screen refresh, mirroring the Supernote system launcher's
+     * GestureService.GCRefresh(): invoke screenRefresh(false, 1) on the "eink"
+     * system service, then the static android.view.SFCommand.screenRefresh().
+     * Both are best-effort and guarded, so this is a no-op on other devices.
+     */
+    private void refreshScreen() {
+        try {
+            Object einkManager = getSystemService("eink");
+            if (einkManager != null) {
+                Method method = einkManager.getClass().getMethod("screenRefresh", boolean.class, int.class);
+                method.invoke(einkManager, false, 1);
+            }
+        } catch (Throwable t) {
+            Log.w("AssistiveTouchService", "eink screenRefresh failed", t);
+        }
+        try {
+            Class<?> sfCommand = Class.forName("android.view.SFCommand");
+            sfCommand.getMethod("screenRefresh").invoke(null);
+        } catch (Throwable t) {
+            Log.w("AssistiveTouchService", "SFCommand.screenRefresh failed", t);
+        }
+    }
+
     private void init() {
         mTimer = new Timer();
         mParams = new WindowManager.LayoutParams();
@@ -106,8 +132,8 @@ public class AssistiveTouchService extends AccessibilityService {
                 @Override
                 public void onLongPress(MotionEvent e) {
                     if (isMoving) return;
-                    // Go to the system default home launcher.
-                    performGlobalAction(AssistiveTouchService.GLOBAL_ACTION_HOME);
+                    // Refresh the eInk screen (clear ghosting).
+                    refreshScreen();
                     super.onLongPress(e);
                 }
 
@@ -120,9 +146,8 @@ public class AssistiveTouchService extends AccessibilityService {
 
                 @Override
                 public boolean onDoubleTap(MotionEvent e) {
-                    // System panel: the Supernote slide panel is signature-gated and
-                    // unreachable from a normal app, so open the Recents overview instead.
-                    performGlobalAction(AssistiveTouchService.GLOBAL_ACTION_RECENTS);
+                    // Go to the system default home launcher.
+                    performGlobalAction(AssistiveTouchService.GLOBAL_ACTION_HOME);
                     return true;
                 }
             });
