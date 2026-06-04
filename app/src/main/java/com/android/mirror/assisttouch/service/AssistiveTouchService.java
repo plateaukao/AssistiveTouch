@@ -29,7 +29,6 @@ import android.widget.PopupWindow;
 import com.android.mirror.assisttouch.R;
 import com.android.mirror.assisttouch.utils.SystemsUtils;
 
-import java.lang.reflect.Method;
 import java.util.Timer;
 import java.util.TimerTask;
 
@@ -107,25 +106,23 @@ public class AssistiveTouchService extends AccessibilityService {
                 @Override
                 public void onLongPress(MotionEvent e) {
                     if (isMoving) return;
-                    try {
-                        Class<?> cls = Class.forName("android.os.EinkManager");
-                        Method method = cls.getMethod("sendOneFullFrame");
-                        Object einkManager = AssistiveTouchService.this.getSystemService("eink");
-                        method.invoke(einkManager);
-                    } catch (Exception ignored) {
-                    }
+                    // Go to the system default home launcher.
+                    performGlobalAction(AssistiveTouchService.GLOBAL_ACTION_HOME);
                     super.onLongPress(e);
                 }
 
                 @Override
                 public boolean onSingleTapConfirmed(MotionEvent e) {
+                    // Back key.
                     performGlobalAction(AssistiveTouchService.GLOBAL_ACTION_BACK);
                     return true;
                 }
 
                 @Override
                 public boolean onDoubleTap(MotionEvent e) {
-                    performGlobalAction(AssistiveTouchService.GLOBAL_ACTION_HOME);
+                    // System panel: the Supernote slide panel is signature-gated and
+                    // unreachable from a normal app, so open the Recents overview instead.
+                    performGlobalAction(AssistiveTouchService.GLOBAL_ACTION_RECENTS);
                     return true;
                 }
             });
