@@ -129,6 +129,9 @@ public class AssistiveTouchService extends AccessibilityService {
             einkInvoke("setScreenMode", modeSig, EINK_SCREEN_MODE_DEFAULT, false);
             refreshScreen();
         }
+        // Show a thunder icon in the circle while fast mode is on.
+        ImageView icon = mAssistiveTouchView.findViewById(R.id.touch_icon);
+        if (icon != null) icon.setImageResource(fastRefreshEnabled ? R.drawable.ic_touch_fast : R.drawable.ic_touch);
         Toast.makeText(this, fastRefreshEnabled ? "Fast refresh (A2, no Regal) ON" : "Fast refresh OFF", Toast.LENGTH_SHORT).show();
     }
 
