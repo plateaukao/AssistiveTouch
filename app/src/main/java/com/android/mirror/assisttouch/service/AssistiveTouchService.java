@@ -26,11 +26,11 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.ImageView;
 import android.widget.PopupWindow;
+import android.widget.Toast;
 
 import com.android.mirror.assisttouch.R;
 import com.android.mirror.assisttouch.utils.SystemsUtils;
 
-import java.lang.reflect.Method;
 import java.util.Timer;
 import java.util.TimerTask;
 
@@ -83,21 +83,53 @@ public class AssistiveTouchService extends AccessibilityService {
      * Both are best-effort and guarded, so this is a no-op on other devices.
      */
     private void refreshScreen() {
-        try {
-            Object einkManager = getSystemService("eink");
-            if (einkManager != null) {
-                Method method = einkManager.getClass().getMethod("screenRefresh", boolean.class, int.class);
-                method.invoke(einkManager, false, 1);
-            }
-        } catch (Throwable t) {
-            Log.w("AssistiveTouchService", "eink screenRefresh failed", t);
-        }
+        einkInvoke("screenRefresh", new Class[]{boolean.class, int.class}, false, 1);
         try {
             Class<?> sfCommand = Class.forName("android.view.SFCommand");
             sfCommand.getMethod("screenRefresh").invoke(null);
         } catch (Throwable t) {
             Log.w("AssistiveTouchService", "SFCommand.screenRefresh failed", t);
         }
+    }
+
+    /** Reflectively invoke a method on the "eink" system service (android.os.EinkManager). */
+    private void einkInvoke(String method, Class<?>[] types, Object... args) {
+        try {
+            Object einkManager = getSystemService("eink");
+            if (einkManager != null) {
+                einkManager.getClass().getMethod(method, types).invoke(einkManager, args);
+            }
+        } catch (Throwable t) {
+            Log.w("AssistiveTouchService", "eink " + method + " failed", t);
+        }
+    }
+
+    // android.os.EinkManager.EINK_SCREEN_MODE_DEFAULT / _SPEED
+    private static final int EINK_SCREEN_MODE_DEFAULT = 0;
+    private static final int EINK_SCREEN_MODE_SPEED = 2;
+    private boolean fastRefreshEnabled = false;
+
+    /**
+     * Toggle the Supernote eInk panel between normal quality and SPEED (A2)
+     * fast-refresh, via EinkManager.setScreenMode(int, boolean) on the "eink"
+     * system service (the same call the system launcher uses to disable fast
+     * mode). When returning to normal, do a full refresh to clear A2 ghosting.
+     */
+    private void toggleFastRefresh() {
+        fastRefreshEnabled = !fastRefreshEnabled;
+        Class<?>[] modeSig = {int.class, boolean.class};
+        Class<?>[] regalSig = {boolean.class, int.class};
+        if (fastRefreshEnabled) {
+            // SPEED screen mode + drop the Regal anti-ghost waveform pass for max speed.
+            einkInvoke("setScreenMode", modeSig, EINK_SCREEN_MODE_SPEED, false);
+            einkInvoke("disableRegal", regalSig, true, 0);
+        } else {
+            // Restore quality: re-enable auto Regal, back to default mode, then clear ghosting.
+            einkInvoke("enableAutoRegal", regalSig, true, 0);
+            einkInvoke("setScreenMode", modeSig, EINK_SCREEN_MODE_DEFAULT, false);
+            refreshScreen();
+        }
+        Toast.makeText(this, fastRefreshEnabled ? "Fast refresh (A2, no Regal) ON" : "Fast refresh OFF", Toast.LENGTH_SHORT).show();
     }
 
     private void init() {
@@ -132,8 +164,8 @@ public class AssistiveTouchService extends AccessibilityService {
                 @Override
                 public void onLongPress(MotionEvent e) {
                     if (isMoving) return;
-                    // Refresh the eInk screen (clear ghosting).
-                    refreshScreen();
+                    // Toggle between normal and SPEED (A2) fast-refresh mode.
+                    toggleFastRefresh();
                     super.onLongPress(e);
                 }
 
