@@ -36,6 +36,8 @@ import java.util.TimerTask;
 
 public class AssistiveTouchService extends AccessibilityService {
 
+    private static final String TAG = "AssistiveTouchService";
+
     private boolean isMoving;
 
     private int mScreenWidth;
@@ -135,6 +137,102 @@ public class AssistiveTouchService extends AccessibilityService {
         Toast.makeText(this, fastRefreshEnabled ? "Fast refresh (A2, no Regal) ON" : "Fast refresh OFF", Toast.LENGTH_SHORT).show();
     }
 
+    // ---------- Huawei MatePad Paper: EPD waveform-mode experiment ----------
+    // Labels for android.eink.api.EinkMode.EINK_WAVEFORM_MODE_* (the raw 0..15
+    // waveform indices the EPDC driver accepts). Some indices overlap / are gaps
+    // in the framework constants; we expose all 16 so the difference is visible.
+    // Only the named EinkMode waveforms, ordered fastest -> clearest, each with a hint.
+    private static final int[] WAVEFORM_VALUES = {6, 1, 7, 5, 4, 3, 2, 0, 13, 15};
+    private static final String[] WAVEFORM_LABELS = {
+            "6  ANIM / A2 — fastest, most ghost",
+            "1  DU — fast, black & white",
+            "7  DU4 — balanced, 4 greys",
+            "5  GLD16 / DU4 — balanced grey",
+            "4  GLR16 — anti-ghost grey",
+            "3  GL16 / REAGL — clear grey, anti-ghost",
+            "2  GC16 — clearest, full 16 greys",
+            "0  INIT — full clear / reset",
+            "13 MOD32 — partial / special",
+            "15 AUTO — driver picks",
+    };
+
+    /** Long-press popup: pick an EPD waveform mode (0..15) and apply it globally. */
+    private void showRefreshModePicker() {
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+                .setTitle("EPD waveform mode (0–15)")
+                .setItems(WAVEFORM_LABELS, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        applyWaveformMode(WAVEFORM_VALUES[which]);
+                    }
+                })
+                .setNeutralButton("Clear ghosting", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        clearGhosting();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        Window w = dialog.getWindow();
+        if (w != null) w.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+        dialog.show();
+    }
+
+    /**
+     * Apply an EPD waveform mode several ways and report which calls the device
+     * actually accepts (hidden Huawei framework, so this is best-effort):
+     *   - android.eink.EPDCDevice.setEpdcDefaultMode(int) : global default waveform
+     *   - android.eink.EPDCDevice.setNextLayerMode/forceRefresh(int) : repaint now
+     *   - View.setPostMode(int) on our overlay root : per-view waveform
+     */
+    private void applyWaveformMode(int mode) {
+        StringBuilder report = new StringBuilder("mode " + mode + ": ");
+        report.append(epdc("setEpdcDefaultMode", new Class[]{int.class}, mode) ? "default+ " : "default- ");
+        epdc("setNextLayerMode", new Class[]{int.class}, mode);
+        report.append(epdc("forceRefresh", new Class[]{int.class}, mode) ? "force+ " : "force- ");
+        report.append(setPostMode(mAssistiveTouchView.getRootView(), mode) ? "post+" : "post-");
+        Log.i(TAG, report.toString());
+        Toast.makeText(this, report.toString(), Toast.LENGTH_LONG).show();
+    }
+
+    /** One-shot full GC16 refresh to clear A2/DU ghosting after experimenting. */
+    private void clearGhosting() {
+        boolean ok = epdc("forceRefresh", new Class[]{int.class}, 34 /* EINK_FORCE_REFRESH = CLEAR_SHADOWS|GC16 */);
+        try {
+            Class.forName("com.huawei.android.view.HwInkScreenEx")
+                    .getMethod("clearResidualShadows").invoke(null);
+            ok = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "HwInkScreenEx.clearResidualShadows failed", t);
+        }
+        Toast.makeText(this, ok ? "Cleared ghosting" : "Clear failed (see logcat)", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Reflectively call a static method on android.eink.EPDCDevice; true on success. */
+    private boolean epdc(String method, Class<?>[] sig, Object... args) {
+        try {
+            Class<?> c = Class.forName("android.eink.EPDCDevice");
+            c.getMethod(method, sig).invoke(null, args);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "EPDCDevice." + method + " failed", t);
+            return false;
+        }
+    }
+
+    /** Reflectively call the Huawei-custom hidden View.setPostMode(int) + invalidate. */
+    private boolean setPostMode(View view, int mode) {
+        try {
+            View.class.getMethod("setPostMode", int.class).invoke(view, mode);
+            view.invalidate();
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "View.setPostMode failed", t);
+            return false;
+        }
+    }
+
     private void init() {
         mTimer = new Timer();
         mParams = new WindowManager.LayoutParams();
@@ -167,8 +265,8 @@ public class AssistiveTouchService extends AccessibilityService {
                 @Override
                 public void onLongPress(MotionEvent e) {
                     if (isMoving) return;
-                    // Toggle between normal and SPEED (A2) fast-refresh mode.
-                    toggleFastRefresh();
+                    // Popup to pick an EPD waveform mode (0..15) and see the difference.
+                    showRefreshModePicker();
                     super.onLongPress(e);
                 }
 

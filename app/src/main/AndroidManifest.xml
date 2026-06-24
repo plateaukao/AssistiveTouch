@@ -3,6 +3,10 @@
           package="com.android.mirror.assisttouch">
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <!-- signature|privileged|development: not granted at install, but adb-grantable
+         (pm grant). Lets us flip the global Huawei e-ink refresh strategy
+         (Settings.Secure "eink_screen_refresh_mode": 0=Normal, 1=Smart). -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
 
     <application
             android:allowBackup="true"
